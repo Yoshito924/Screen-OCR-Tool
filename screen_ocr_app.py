@@ -5,6 +5,12 @@ from ocr_processor import OCRProcessor
 import json
 import os
 
+PLACEHOLDER_TEXT = "ここにキャプチャしたテキストが表示されます"
+
+# 選択枠と最小化したウィンドウが画面から消えるのを待つ時間（ミリ秒）
+CAPTURE_DELAY_MS = 200
+
+
 class ScreenOCRApp:
     def __init__(self, root):
         self.root = root
@@ -77,6 +83,8 @@ class ScreenOCRApp:
         self.end_x = None
         self.end_y = None
         self.selection_rect = None
+        # テキスト欄に表示中の案内・状態メッセージ（OCR結果を表示中は None）
+        self.status_text = None
 
     def create_widgets(self):
         """ウィジェットの作成"""
@@ -157,10 +165,22 @@ class ScreenOCRApp:
 
     def initialization_complete(self):
         """初期化完了後の処理"""
-        self.text_area.delete(1.0, tk.END)
-        self.text_area.insert(tk.END, "ここにキャプチャしたテキストが表示されます")
-        self.text_area.config(fg='gray')
+        self.show_status_text(PLACEHOLDER_TEXT, 'gray')
         self.update_status("OCRを実行できます", 'success')
+
+    def show_status_text(self, message, color='black'):
+        """OCR結果ではない案内・状態メッセージをテキスト欄に表示"""
+        self.status_text = message
+        self.text_area.delete(1.0, tk.END)
+        self.text_area.insert(tk.END, message)
+        self.text_area.config(fg=color)
+
+    def show_ocr_text(self, text):
+        """OCR結果をテキスト欄に表示"""
+        self.status_text = None
+        self.text_area.delete(1.0, tk.END)
+        self.text_area.insert(tk.END, text)
+        self.text_area.config(fg='black')
 
     def update_status(self, message, status_type='normal'):
         """ステータスバーの更新"""
@@ -172,7 +192,7 @@ class ScreenOCRApp:
     def copy_to_clipboard(self):
         """テキストエリアの内容をクリップボードにコピー"""
         text = self.text_area.get(1.0, tk.END).strip()
-        if text == "ここにキャプチャしたテキストが表示されます":
+        if not text or text == self.status_text:
             messagebox.showinfo("コピー", "コピーするテキストがありません")
             return
 
@@ -259,44 +279,49 @@ class ScreenOCRApp:
         self.end_x = event.x
         self.end_y = event.y
         self.capture_screen.destroy()
-        self.root.deiconify()
 
+        # 自分のウィンドウが写り込まないよう、画像を確保するまで最小化したままにする
+        self.root.after(CAPTURE_DELAY_MS, self.capture_selection)
+
+    def capture_selection(self):
+        """選択範囲の画像を確保し、ウィンドウを戻してからOCRを実行"""
         try:
-            # 選択範囲の座標を整理
-            x1 = min(self.start_x, self.end_x)
-            y1 = min(self.start_y, self.end_y)
-            x2 = max(self.start_x, self.end_x)
-            y2 = max(self.start_y, self.end_y)
+            try:
+                screenshot = self.grab_selection()
+            finally:
+                self.root.deiconify()
 
-            # 選択範囲が小さすぎる場合は処理をスキップ
-            if abs(x2 - x1) < 10 or abs(y2 - y1) < 10:
+            if screenshot is None:
                 self.update_status("選択範囲が小さすぎます", 'error')
                 return
-
-            # スクリーンショットを取得
-            screenshot = self.ocr_processor.capture_screen(x1, y1, x2, y2)
 
             # OCR実行
             self.update_status("OCR処理中...", 'processing')
             results = self.ocr_processor.process_image(screenshot)
 
-            # 結果を表示
-            self.text_area.delete(1.0, tk.END)
-            self.text_area.config(fg='black')
-
-            if results:
-                # OCR結果を整形
-                formatted_text = self.ocr_processor.format_text(results)
-                self.text_area.insert(tk.END, formatted_text)
+            # OCR結果を整形して表示
+            formatted_text = self.ocr_processor.format_text(results)
+            if formatted_text:
+                self.show_ocr_text(formatted_text)
                 self.update_status("OCR完了", 'success')
-                self.root.after(2000, lambda: self.update_status("OCRを実行できます", 'success'))
             else:
-                self.text_area.insert(tk.END, "テキストが検出されませんでした。")
+                self.show_status_text("テキストが検出されませんでした。")
                 self.update_status("テキストが検出されませんでした", 'error')
-                self.root.after(2000, lambda: self.update_status("OCRを実行できます", 'success'))
 
         except Exception as e:
-            self.text_area.delete(1.0, tk.END)
-            self.text_area.insert(tk.END, f"エラーが発生しました: {str(e)}")
+            self.show_status_text(f"エラーが発生しました: {str(e)}")
             self.update_status("エラーが発生しました", 'error')
-            self.root.after(2000, lambda: self.update_status("OCRを実行できます", 'success'))
+
+        self.root.after(2000, lambda: self.update_status("OCRを実行できます", 'success'))
+
+    def grab_selection(self):
+        """選択範囲のスクリーンショットを取得（範囲が小さすぎる場合は None）"""
+        x1 = min(self.start_x, self.end_x)
+        y1 = min(self.start_y, self.end_y)
+        x2 = max(self.start_x, self.end_x)
+        y2 = max(self.start_y, self.end_y)
+
+        if x2 - x1 < 10 or y2 - y1 < 10:
+            return None
+
+        return self.ocr_processor.capture_screen(x1, y1, x2, y2)

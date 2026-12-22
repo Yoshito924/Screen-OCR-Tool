@@ -34,20 +34,25 @@ class OCRProcessor:
         # 文字列を結合
         text = " ".join(texts)
 
-        # 日本語文字の前後の空白を削除
-        text = re.sub(r"([^\x01-\x7E]) ", r"\1", text)  # 日本語文字の後の空白を削除
-        text = re.sub(r" ([^\x01-\x7E])", r"\1", text)  # 日本語文字の前の空白を削除
+        # 日本語文字の前後の空白を削除（URL・メールアドレスの直後は区切りとして残す）
+        text = re.sub(r"([^\x01-\x7E]) ", r"\1", text)
+        text = re.sub(r"([\x21-\x7E]*) (?=[^\x01-\x7E])", self._join_japanese, text)
 
-        # 句読点や記号の前後の空白を削除して改行を追加
-        text = re.sub(r" ?([。．.!\?！？、,\n]) ?", r"\1\n", text)
+        # 句読点の前の空白を削除（「.gitignore」のように後ろへ文字が続く記号は対象外）
+        text = re.sub(r" +(?=[。．、！？]|[.,!?]+(?:\s|$))", "", text)
 
-        # 連続する改行を1つにまとめる
-        text = re.sub(r"\n+", "\n", text)
+        # 日本語の文末で改行（3．14 のような全角の小数や、閉じ括弧の前では改行しない）
+        text = re.sub(r"([。！？]+)(?![。！？」』）】\s]|$)", r"\1\n", text)
+        text = re.sub(r"．(?![0-9A-Za-z０-９Ａ-Ｚａ-ｚ．」』）】\s]|$)", "．\n", text)
 
-        # 各行の先頭と末尾の空白を削除
-        text = re.sub(r"^ +| +$", "", text, flags=re.MULTILINE)
-
-        # 残りの連続する空白を1つに
-        text = re.sub(r"\s+", " ", text)
+        # 改行は残し、連続する空白だけを1つにまとめる
+        text = re.sub(r"[^\S\n]+", " ", text)
+        text = re.sub(r" ?\n\s*", "\n", text)
 
         return text.strip()
+
+    @staticmethod
+    def _join_japanese(match):
+        """日本語の前の空白を削除する。URL・メールアドレスは続けると壊れるため空白を残す"""
+        token = match.group(1)
+        return match.group(0) if "://" in token or "@" in token else token
