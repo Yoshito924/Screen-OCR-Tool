@@ -158,6 +158,22 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(self.app.text_area.value, "3.14")
         self.assertEqual(self.copied(), "3.14")
 
+    def test_result_shown_before_initialization_is_kept(self):
+        self.select()
+        self.app.initialization_complete()
+        self.assertEqual(self.app.text_area.value, "3.14")
+        self.assertEqual(self.copied(), "3.14")
+
+    def test_error_shown_before_initialization_is_kept(self):
+        self.app.ocr_processor.process_image.side_effect = RuntimeError("ocr failed")
+        self.select()
+        self.app.initialization_complete()
+        self.assertIn("ocr failed", self.app.text_area.value)
+
+    def test_placeholder_is_shown_when_nothing_was_captured(self):
+        self.app.initialization_complete()
+        self.assertEqual(self.app.text_area.value, screen_ocr_app.PLACEHOLDER_TEXT)
+
     def test_clipboard_is_kept_without_ocr_text(self):
         self.assertEqual(self.copied(), "元の内容")
         self.app.initialization_complete()

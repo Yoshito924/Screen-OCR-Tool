@@ -165,6 +165,9 @@ class ScreenOCRApp:
 
     def initialization_complete(self):
         """初期化完了後の処理"""
+        # 起動直後にOCRを実行した場合は、表示済みの結果やエラーを残す
+        if self.text_area.get(1.0, tk.END).strip():
+            return
         self.show_status_text(PLACEHOLDER_TEXT, 'gray')
         self.update_status("OCRを実行できます", 'success')
 
